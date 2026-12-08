@@ -1,0 +1,667 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10191c">
+<title>借一刀｜霧渡</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#10191c;color:#eee8d9;font:16px/1.55 "Source Sans 3",system-ui,sans-serif}
+main{max-width:1140px;margin:auto;padding:30px clamp(14px,4vw,46px) 38px}
+header,.status,.controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:16px}
+h1{font-family:"Noto Serif TC","Songti TC",serif;font-size:clamp(30px,6vw,56px);line-height:1.1;letter-spacing:.14em;margin:0}
+small,.muted{color:#a0b3b0}
+#chapter{font-size:14px;letter-spacing:.16em;color:#eab78f}
+.status{border:1px solid #405254;background:#1a2729;padding:9px 14px}
+#hearts{color:#eb9d83;letter-spacing:.25em}
+#charge{color:#ffdc9f}
+.scene{position:relative;border:1px solid #405254;border-top:0;overflow:hidden;background:#26373a}
+canvas{display:block;width:100%;height:auto;aspect-ratio:960 / 460}
+#stage3d,#inkWave{position:absolute;top:0;left:0;width:100%;aspect-ratio:960 / 460}
+#inkWave{pointer-events:none;-webkit-backdrop-filter:grayscale(1);backdrop-filter:grayscale(1);opacity:0;transition:opacity 180ms ease-out}
+#inkWave.active{opacity:1;transition:none}
+@media(prefers-reduced-motion:reduce){#inkWave{transition:none}}
+body{background:radial-gradient(ellipse at 50% -34%,#39494a 0,transparent 62%),#10191c}
+.scene{box-shadow:0 18px 55px #0004}
+.status{background:linear-gradient(90deg,#253438,#192426)}
+#stage3d{height:auto;aspect-ratio:960 / 460}
+.scene::before{content:"";position:absolute;inset:0;background:#10191c;opacity:var(--fade,0);z-index:2;pointer-events:none}
+.scene.hit::after{content:"";position:absolute;inset:0;box-shadow:inset 0 0 75px #a94648ad;pointer-events:none}
+#cue{position:absolute;left:50%;top:12%;transform:translateX(-50%);padding:5px 13px;background:#111b1ddd;border:1px solid #829697;color:#ece8d9;white-space:nowrap;font-weight:700;font-size:clamp(12px,2vw,18px)}
+#cue.focus{color:#d9f7ff;border-color:#87b5c9;background:#10252ee8}
+#meter.focus #fill{background:#9ddff7}
+#cue.hot{background:#f3d19b;color:#261c15;border-color:#fff3db}
+#veil{position:relative;background:#162124;display:grid;place-items:center;padding:0 14px;text-align:center;border-top:1px solid #405254}
+#veil[hidden], [hidden]{display:none!important}
+.card{max-width:520px;padding:13px 0}
+.card h2{margin:0;font-size:clamp(22px,5vw,38px);font-family:"Songti TC",serif;letter-spacing:.15em}
+.card p{margin:8px 0 15px;font-size:clamp(13px,2vw,16px)}
+#meter{height:5px;background:#314446}
+#fill{height:100%;background:#db9d70;transform-origin:left;transform:scaleX(0)}
+#message{min-height:3.2em;margin:11px 0 4px}
+.controls{justify-content:flex-start}
+button{font:inherit;font-weight:700;padding:9px 14px;color:#eee8d9;background:#273638;border:1px solid #617773;border-radius:2px;cursor:pointer;touch-action:manipulation}
+button:hover:not(:disabled){background:#3b4f4d}button:focus-visible{outline:2px solid #ffe0ae;outline-offset:3px}
+button:disabled{opacity:.42;cursor:default}
+.primary{background:#643d34;border-color:#c88c73}
+kbd{margin-left:6px;font:inherit;font-size:.76em;color:#eac4a6}
+footer{margin-top:15px;font-size:13px}
+@media(max-width:520px){main{padding-top:17px}.controls button{flex:1 1 42%}canvas,#stage3d,#inkWave{aspect-ratio:960 / 550}.card p{margin:5px 0 8px}.card button{padding:5px 12px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>借一刀</h1><span id="chapter">第一關 · 霧渡</span></header>
+<div class="status"><span><span id="healthLabel">體力</span> <b id="hearts"></b></span><span id="charge">尚未借刀</span></div>
+<div class="scene">
+<canvas id="field" width="960" height="460" aria-label="雨中的戰國渡口"></canvas>
+<canvas id="stage3d" aria-hidden="true" hidden></canvas>
+<div id="inkWave" aria-hidden="true"></div>
+<div id="cue" hidden></div>
+<div id="veil"><div class="card"><h2 id="overlayTitle"></h2><p id="overlayText"></p><button id="start" class="primary"></button></div></div>
+</div>
+<div id="meter" role="presentation" hidden><div id="fill"></div></div>
+<p id="message" role="status"></p>
+<div class="controls">
+<button id="parry" class="primary">格擋 <kbd>空白鍵</kbd></button>
+<button id="left">斬向武士 <kbd>1</kbd></button>
+<button id="right">斬斷纜繩 <kbd>2</kbd></button>
+<button id="reset">重開 <kbd>R</kbd></button>
+</div>
+<footer id="instructions" class="muted">刀光轉金時格擋。格擋成功後有三秒可以出刀。</footer>
+</main>
+<script src="three.min.js"></script>
+<script src="battlefield.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('field');
+const ctx = canvas.getContext('2d');
+const stage3d = $('stage3d');
+let battlefield;
+try {
+  const canRender = stage3d.getContext && window.createBattlefield;
+  if (canRender) battlefield = window.createBattlefield(stage3d);
+} catch (error) {
+  console.warn('3D rendering is unavailable; using the original canvas.', error);
+}
+let outcome = null;
+const chapters = {
+  bridge: { title:'霧渡', number:'第一關', foe:'武士', intro:'城已失守。渡船停在雨中的木橋旁，武士正一步步逼近。等刀光轉金，格擋借刀。', order:'借到一刀後，選擇武士或渡船的纜繩。' },
+  fort: { title:'殘旗', number:'第二關', foe:'追兵', intro:'渡船離岸後，你沿蘆葦灘回到外郭。三名傷兵困在木柵旁，追兵已經趕到。', order:'借追兵的一刀，切開繫住木柵的繩結。', target:'放下木柵', end:'木柵落下，追兵被隔在外牆。傷兵趁鼓聲和雨聲走進蘆葦灘。' },
+  river: { title:'夜渡', number:'第二關', foe:'登船敵兵', intro:'纜繩落進河裡，你跳上渡船。霧裡浮出橫過河面的攔船索，敵兵也攀上了船尾。', order:'借到刀後，等船身轉正再斬攔船索。', target:'斬斷攔船索', end:'攔船索沉入水中，船載著居民穿過霧中的渡口。' },
+  drift: { title:'浮木急流', number:'第三關', intro:'攔船索斷了，上游沖下來的浮木正在逼近。看準浮木在哪一側，把船轉到另一側。船撞滿三次就會沉。', order:'用左右方向鍵或畫面下方的按鈕操船。', end:'渡船避過最後一根浮木，平安抵達下游。' }
+};
+const beat = 900;
+const focusWindow = 3000;
+const logLanes = [-1,1,1,-1,1,-1];
+const logInterval = 2600;
+const firstLogHit = 3600;
+const logLead = 3500;
+const boatTurn = 480;
+let steering, clearedLogs, lastBoatHit;
+function boatLaneAt(now) {
+  const turns = Math.min(1,Math.max(0,(now-steering.started)/boatTurn));
+  return steering.from+(steering.to-steering.from)*turns*turns*(3-2*turns);
+}
+function steer(lane) {
+  if (route !== 'drift' || mode !== 'play') return;
+  const now = performance.now();
+  tick(now);
+  if (mode !== 'play' || steering.to === lane) return;
+  steering = {from:boatLaneAt(now),to:lane,started:now};
+}
+function tickDrift(now) {
+  const elapsed = now-launched;
+  while (clearedLogs<logLanes.length && elapsed>=firstLogHit+clearedLogs*logInterval) {
+    const hitAt = launched+firstLogHit+clearedLogs*logInterval;
+    const lane = logLanes[clearedLogs++];
+    if (Math.abs(boatLaneAt(hitAt)-lane) < 1) {
+      health--;
+      lastBoatHit = hitAt;
+      flash = {type:'hit',until:now+430};
+      sound('hit');
+      setMessage(health ? '撞上浮木，船身裂開了一處。' : '船身破損太重，開始下沉。');
+      if (!health) {
+        mode = 'lost';
+        overlay('渡船進水', '浮木逼近時，把船移到另一側。提早轉向，讓船身完全避開。', '重試急流');
+        return;
+      }
+    } else {
+      setMessage('閃過浮木。留意下一根從哪邊漂來。');
+    }
+  }
+  if (elapsed>=firstLogHit+(logLanes.length-1)*logInterval+1100) {
+    mode = 'won';
+    setMessage(chapters.drift.end);
+    overlay('抵達下游',chapters.drift.end,'重玩急流');
+  }
+}
+function visibleLogs(now) {
+  if (mode==='intro') return [];
+  const elapsed=now-launched;
+  return logLanes.map((lane,index)=>({lane, delta:firstLogHit+index*logInterval-elapsed}))
+    .filter(log=>log.delta<=logLead && log.delta>=-1000)
+    .map(({lane,delta})=>({lane,x:2.1+delta*.0031}));
+}
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+const windup = 720;
+const windowEnd = 1040;
+const cycle = 2200;
+let route, mode, health, launched, borrowedAt, attackResolved, staggerUntil;
+let parriedAt = null;
+let sceneTime = 0, lastFrame = null;
+let flash = { type:'', until:0 };
+let audio;
+let noiseBuffer;
+function noise(now, length, frequency, volume, resonance) {
+  if (!noiseBuffer) {
+    noiseBuffer = audio.createBuffer(1, Math.ceil(audio.sampleRate*.26), audio.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i=0;i<data.length;i++) data[i]=(Math.random()*2-1)*.86;
+  }
+  const source = audio.createBufferSource();
+  const filter = audio.createBiquadFilter();
+  const gain = audio.createGain();
+  source.buffer = noiseBuffer;
+  filter.type = 'bandpass';
+  filter.frequency.setValueAtTime(frequency,now);
+  filter.frequency.exponentialRampToValueAtTime(frequency*.52,now+length);
+  filter.Q.value = resonance;
+  gain.gain.setValueAtTime(.001,now);
+  gain.gain.linearRampToValueAtTime(volume,now+.004);
+  gain.gain.exponentialRampToValueAtTime(.001,now+length);
+  source.connect(filter).connect(gain).connect(audio.destination);
+  source.start(now);
+  source.stop(now+length);
+}
+function ring(now, modes, drop=1) {
+  for (const [frequency, volume, duration] of modes) {
+    const osc=audio.createOscillator();
+    const gain=audio.createGain();
+    osc.frequency.setValueAtTime(frequency,now);
+    osc.frequency.exponentialRampToValueAtTime(frequency*drop,now+duration);
+    gain.gain.setValueAtTime(.001,now);
+    gain.gain.linearRampToValueAtTime(volume,now+.004);
+    gain.gain.exponentialRampToValueAtTime(.001,now+duration);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(now);
+    osc.stop(now+duration);
+  }
+}
+function sound(kind) {
+  if (!audio || audio.state !== 'running') return;
+  const now = audio.currentTime;
+  if (kind==='clash') {
+    noise(now,.065,4200,.43,1.45);
+    ring(now,[[894,.084,.4],[1489,.069,.43],[2447,.045,.29],[3621,.027,.21],[4817,.016,.13]]);
+  } else if (kind==='slash') {
+    noise(now,.24,1480,.37,.8);
+    ring(now,[[241,.048,.21],[391,.029,.16]],.48);
+  } else if (kind==='impact') {
+    noise(now,.078,2300,.23,1.18);
+    ring(now,[[131,.1,.19],[484,.048,.12]],.59);
+  } else {
+    ring(now,[[90,.065,.24],[134,.065,.24]],.55);
+  }
+}
+function setMessage(text) { $('message').textContent = text; }
+function overlay(title, description, label) {
+  $('veil').hidden = false;
+  $('overlayTitle').textContent = title;
+  $('overlayText').textContent = description;
+  $('start').textContent = label;
+  $('start').focus({ preventScroll:true });
+}
+function load(next) {
+  route = next;
+  mode = 'intro';
+  health = 3;
+  borrowedAt = null;
+  parriedAt = null;
+  flash = { type:'', until:0 };
+  outcome = null;
+  steering = {from:-1,to:-1,started:0};
+  clearedLogs = 0;
+  lastBoatHit = -Infinity;
+  const chapter = chapters[route];
+  $('chapter').textContent = chapter.number + ' · ' + chapter.title;
+  canvas.setAttribute('aria-label', chapter.title + '的戰場');
+  const drift = route==='drift';
+  $('parry').hidden = drift;
+  $('left').hidden = !drift && route!=='bridge';
+  $('left').innerHTML = drift ? '向左操船 <kbd>←</kbd>' : '斬向武士 <kbd>1</kbd>';
+  $('right').innerHTML = drift ? '向右操船 <kbd>→</kbd>' : (chapter.target || '斬斷纜繩') + ' <kbd>2</kbd>';
+  $('healthLabel').textContent = drift ? '船身' : '體力';
+  $('instructions').textContent = drift ? '看浮木從哪一側漂來，提早把船轉到另一側。' : '刀光轉金時格擋。格擋成功後有三秒可以出刀。';
+  setMessage(chapter.order);
+  overlay(chapter.title, chapter.intro, '開始');
+}
+function start() {
+  if (mode === 'lost' || mode === 'won') { load(route); }
+  if (mode !== 'intro') return;
+  if (!audio && window.AudioContext) audio = new AudioContext();
+  if (audio?.state === 'suspended') audio.resume().catch(() => {});
+  mode = 'play';
+  launched = performance.now();
+  attackResolved = false;
+  staggerUntil = 0;
+  $('veil').hidden = true;
+  $(route==='drift' ? 'left' : 'parry').focus({ preventScroll:true });
+}
+function tick(now) {
+  if (mode !== 'play') return;
+  if (route==='drift') { tickDrift(now); return; }
+  if (borrowedAt !== null) {
+    if (now - borrowedAt >= focusWindow) {
+      borrowedAt = null;
+      launched = now;
+      attackResolved = false;
+      setMessage('借來的刀散了。等下一次刀光轉金。');
+    }
+    return;
+  }
+  const phase = now - launched;
+  if (phase >= windowEnd && !attackResolved) {
+    attackResolved = true;
+    health--;
+    flash = { type:'hit', until:now + 315 };
+    sound('hit');
+    setMessage('被擊中了。等白色刀光轉成金色再格擋。');
+    if (health === 0) {
+      mode = 'lost';
+      overlay('倒在雨中', '等刀光轉金再按格擋。接住這一刀，就能把它借走。', '再試一次');
+    }
+  }
+  if (phase >= cycle) {
+    launched = now;
+    attackResolved = false;
+  }
+}
+function parry() {
+  const now = performance.now();
+  tick(now);
+  if (mode !== 'play' || borrowedAt !== null || attackResolved || now < staggerUntil) return;
+  const phase = now - launched;
+  if (phase >= windup && phase < windowEnd) {
+    borrowedAt = now;
+    parriedAt = now;
+    flash = { type:'clash', until:now + 420 };
+    sound('clash');
+    setMessage('格擋成功。'+chapters[route].order);
+    $('right').focus({ preventScroll:true });
+  } else {
+    staggerUntil = now + 420;
+    setMessage('格擋太早了。看武士刀光何時轉金。'.replace('武士', chapters[route].foe));
+  }
+}
+function aligned(now) {
+  return borrowedAt !== null && now - borrowedAt >= beat;
+}
+function strike(target) {
+  const now = performance.now();
+  tick(now);
+  if (mode !== 'play' || borrowedAt === null) return;
+  if (route === 'river' && !aligned(now)) {
+    setMessage('船首還在偏轉。等一拍，直到攔船索轉成金色。');
+    return;
+  }
+  sound('slash');
+  borrowedAt = null;
+  flash = { type:'slash', until:now + 500 };
+  const duration = reducedMotion ? 650 : route === 'bridge' && target === 'left' ? 1150 : 2050;
+  const flight = reducedMotion ? 150 : target === 'left' ? 230 : 365;
+  outcome = { target, started:now, duration, flight, hit:false };
+  mode = 'transition';
+  setMessage('劍氣掠過雨幕。');
+}
+function finishOutcome(now) {
+  if (mode !== 'transition') return;
+  const elapsed = now - outcome.started;
+  if (!outcome.hit && elapsed >= outcome.flight) {
+    outcome.hit = true;
+    flash = { type:'impact', until:now+320 };
+    sound('impact');
+    if (route === 'bridge') {
+      setMessage(outcome.target === 'left' ? '劍氣擊中武士，他踉蹌退開。' : '劍氣切斷纜繩，渡船慢慢離橋。');
+    } else {
+      setMessage(route === 'fort' ? '劍氣切開繩結，木柵落地。' : '攔船索應聲而斷，渡船繼續向前。');
+    }
+  }
+  if (elapsed < outcome.duration) return;
+  if (route === 'bridge') {
+    load(outcome.target === 'left' ? 'fort' : 'river');
+  } else if (route === 'river') {
+    load('drift');
+  } else {
+    mode = 'won';
+    setMessage(chapters[route].end);
+    overlay('渡過這一夜', chapters[route].end, '重玩這條路');
+  }
+}
+function reset() { load('bridge'); }
+$('start').onclick = start;
+$('parry').onclick = parry;
+$('left').onclick = () => route==='drift' ? steer(-1) : strike('left');
+$('right').onclick = () => route==='drift' ? steer(1) : strike('right');
+$('reset').onclick = reset;
+window.addEventListener('keydown', event => {
+  if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (route==='drift' && mode==='play' && (event.key==='ArrowLeft' || event.key==='ArrowRight')) {
+    event.preventDefault();
+    steer(event.key==='ArrowLeft' ? -1 : 1);
+  }
+  if (event.code === 'Space' && mode === 'play' && route!=='drift') {
+    event.preventDefault();
+    parry();
+  }
+  if (event.key === '1' && route === 'bridge') strike('left');
+  if (event.key === '2') strike('right');
+  if (event.key.toLowerCase() === 'r') reset();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && (mode === 'play' || mode === 'transition')) pauseAt = performance.now();
+  if (!document.hidden && pauseAt !== null) {
+    const elapsed = performance.now() - pauseAt;
+    launched += elapsed;
+    steering.started += elapsed;
+    lastBoatHit += elapsed;
+    if (borrowedAt !== null) borrowedAt += elapsed;
+    if (parriedAt !== null) parriedAt += elapsed;
+    flash.until += elapsed;
+    staggerUntil += elapsed;
+    if (mode === 'transition') outcome.started += elapsed;
+    pauseAt = null;
+  }
+});
+let pauseAt = null;
+function polygon(points, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(...points[0]);
+  for (const point of points.slice(1)) ctx.lineTo(...point);
+  ctx.closePath();
+  ctx.fill();
+}
+function line(points, color, width = 1) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(...points[0]);
+  for (const point of points.slice(1)) ctx.lineTo(...point);
+  ctx.stroke();
+}
+function flag(x,y,scale) {
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(scale,scale);
+  line([[0,0],[-7,135]],'#332b2e',4);
+  polygon([[1,6],[41,9],[37,77],[22,71],[-2,79]],'#783e39');
+  ctx.strokeStyle='#c99775';
+  ctx.lineWidth=2;
+  ctx.strokeRect(12,24,14,14);
+  line([[10,47],[30,47]],'#c99775',1);
+  ctx.restore();
+}
+function figure(x,y,facing,isFoe,raised,hot,recoil=0) {
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.scale(facing,1);
+  ctx.rotate(-recoil*.22);
+  ctx.fillStyle = '#131b1a88';
+  ctx.beginPath();
+  ctx.ellipse(0,1,44,9,0,0,Math.PI * 2);
+  ctx.fill();
+  polygon([[-24,-63],[21,-63],[34,0],[15,0],[2,-29],[-8,0],[-32,0]],'#172225');
+  polygon([[-18,-119],[19,-119],[27,-72],[39,-46],[-34,-46],[-24,-77]],isFoe?'#613f3c':'#304f58');
+  for(let i=0;i<4;i++) line([[-23,-86+i*8],[23,-86+i*8]],isFoe?'#93625b':'#5e7779',2);
+  polygon([[-12,-128],[12,-128],[12,-109],[-8,-109]],'#b49576');
+  polygon([[-25,-127],[-17,-148],[3,-155],[20,-143],[28,-126],[-5,-128]],'#172326');
+  if(isFoe) polygon([[-6,-147],[3,-165],[8,-147]],'#b87b57');
+  const hand = raised ? [20,-137] : [39,-80];
+  line([[12,-108],[25,-91],hand],isFoe?'#815550':'#48666c',11);
+  const tip = recoil ? [86-recoil*117,-130-recoil*55] : raised ? [53,-210] : [86,-130];
+  if(hot){ctx.shadowColor='#ffd890';ctx.shadowBlur=19;}
+  line([[hand[0]-6,hand[1]+9],tip],hot?'#ffe6a9':'#c2cfcb',hot?6:3);
+  ctx.restore();
+}
+function paint(now,phase,hot,actionTime,recoil) {
+  const river = route==='river';
+  const fort = route==='fort';
+  const sky = ctx.createLinearGradient(0,0,0,460);
+  sky.addColorStop(0,river?'#152339':'#263b42');
+  sky.addColorStop(.58,river?'#425469':'#7a9391');
+  sky.addColorStop(1,'#253c42');
+  ctx.fillStyle=sky;
+  ctx.fillRect(0,0,960,460);
+  ctx.fillStyle=river?'#c5cbd67d':'#c6c7a76c';
+  ctx.beginPath();
+  ctx.arc(692,84,37,0,Math.PI*2);
+  ctx.fill();
+  polygon([[0,183],[94,100],[146,130],[235,72],[342,129],[402,105],[501,178],[594,120],[668,142],[767,109],[960,182],[960,300],[0,300]],'#495f65');
+  polygon([[0,203],[137,167],[211,185],[313,134],[415,186],[527,157],[674,201],[782,158],[960,195],[960,300],[0,300]],'#536d70');
+  for(let i=0;i<7;i++){
+    const haze=ctx.createLinearGradient(0,145+i*20,0,190+i*20);
+    haze.addColorStop(0,'#b5ceca00');
+    haze.addColorStop(.5,'#b5ceca25');
+    haze.addColorStop(1,'#b5ceca00');
+    ctx.fillStyle=haze;
+    ctx.fillRect(0,145+i*20,960,45);
+  }
+  if(!river){
+    polygon([[40,197],[132,174],[199,197],[191,200],[47,200]],'#27393a');
+    polygon([[62,200],[176,200],[176,252],[62,252]],'#3d4c46');
+    line([[67,217],[169,217]],'#6d6860',3);
+    line([[142,201],[142,253]],'#253536',4);
+    flag(253,125,.78);
+    flag(871,160,.65);
+  }
+  for(let i=0;i<34;i++){
+    const x=(i*173+now*.016*(i%3+1))%1040-60;
+    const y=235+(i*47)%220;
+    line([[x,y],[x+18+i%30,y]],i%4===0?'#a4b6aa4d':'#7a9ca336',1);
+  }
+  if (fort) {
+    polygon([[0,304],[165,266],[371,303],[653,275],[960,288],[960,460],[0,460]],'#4b5041');
+    for(let i=0;i<13;i++){
+      const x=680+i*19;
+      polygon([[x,326],[x,155],[x+8,143],[x+16,155],[x+16,326]], i%2?'#52463c':'#625348');
+    }
+    line([[675,209],[935,209]],'#352f2b',8);
+    flag(139,122,1.05);
+  } else {
+    const bob= river ? (borrowedAt !== null && !aligned(actionTime) ? Math.sin(now/180)*4 : Math.sin(now/400)*2) : Math.sin(now/550)*3;
+    const bx=river?121:677;
+    const by=river?321+bob:357+bob;
+    polygon([[bx,by],[bx+32,by+40],[bx+(river?651:190),by+40],[bx+(river?716:243),by],[bx+47,by-17]],'#3b302c');
+    line([[bx,by],[bx+47,by-17],[bx+(river?716:243),by]],'#baa17d',4);
+    if(!river){
+      line([[790,345+bob],[758,324],[710,291]],borrowedAt!==null?'#eed094':'#a99578',4);
+      polygon([[0,284],[652,278],[717,330],[0,362]],'#5f533f');
+      polygon([[0,354],[717,328],[708,349],[0,384]],'#352f2a');
+      for(let i=0;i<23;i++) line([[i*29,283],[i*32-10,354-i*.95]],'#252c2b',2);
+      for(const x of [45,207,671]) line([[x,322],[x,252]],'#3e3731',9);
+      flag(63,164,1.05);
+      line([[710,291],[758,324],[790,345+bob]],borrowedAt!==null?'#eed094':'#a99578',4);
+    } else {
+      line([[710,310],[831,242],[960,209]],aligned(actionTime)?'#f3d599':'#a99578',5);
+    }
+  }
+  figure(345,331,1,false,false,false);
+  figure(560,323,-1,true,mode==='play'&&borrowedAt===null&&phase<windowEnd,hot,recoil);
+  if (borrowedAt!==null || (actionTime<flash.until && flash.type!=='hit')){
+    ctx.save();
+    ctx.strokeStyle='#ffdea1';
+    ctx.shadowColor='#ffc07f';
+    ctx.shadowBlur=18;
+    ctx.lineWidth=3;
+    ctx.globalAlpha=borrowedAt!==null ? 1-(actionTime-borrowedAt)/focusWindow*.7 : (flash.until-actionTime)/500;
+    ctx.beginPath();
+    ctx.moveTo(365,235);
+    ctx.quadraticCurveTo(438,148,546,215);
+    ctx.stroke();
+    ctx.restore();
+  }
+  for(let i=0;i<110;i++){
+    const x=(i*137-now*.14)%1020;
+    const y=(i*71+now*(.19+i%5*.05))%485;
+    const rx=(x+1020)%1020;
+    line([[rx,y],[rx-7,y+20]],i%5?'#d1e2db22':'#d1e2db55',1);
+  }
+  if(actionTime<flash.until && flash.type==='hit'){
+    ctx.fillStyle='#9d3f383d';
+    ctx.fillRect(0,0,960,460);
+  }
+}
+function paintDrift(drift, now) {
+  ctx.fillStyle='#294653';
+  ctx.fillRect(0,0,960,460);
+  for (let i=0;i<42;i++) {
+    const x=(i*89+950-(now*.22)%950)%950;
+    const y=(i*37)%460;
+    line([[x,y],[x+55,y+3]],'#557887',2);
+  }
+  line([[0,230],[960,230]],'#7fabb052',2);
+  for (const log of drift.logs) {
+    const x=245+(log.x-2.1)*61, y=230+log.lane*108;
+    line([[x-35,y-25],[x+35,y+25]],'#584031',30);
+    line([[x-27,y-28],[x+33,y+15]],'#96714e',5);
+  }
+  const y=230+drift.lane*108;
+  const sink=drift.damage===3?Math.min(1,drift.hitAge):0;
+  ctx.save();
+  ctx.globalAlpha=1-sink*.78;
+  polygon([[125,y],[164,y-34],[266,y-30],[304,y],[266,y+30],[164,y+34]],'#b59262');
+  line([[163,y-26],[260,y-22],[289,y]],'#4e392f',4);
+  for(let i=0;i<drift.damage;i++){
+    const x=181+i*28;
+    line([[x,y+27],[x+6,y+12],[x+16,y+18],[x+23,y+1]],'#231d1c',4);
+  }
+  ctx.restore();
+}
+const inkWave = $('inkWave');
+const inkDirections = Array.from({length:64},(_,i)=> {
+  const angle = i/64*Math.PI*2;
+  return {
+    angle, x:Math.cos(angle), y:Math.sin(angle),
+    edge: 1 + .125*Math.sin(angle*3+.7) + .091*Math.sin(angle*7-1.1)
+      + .06*Math.cos(angle*13+.3) + .028*Math.sin(angle*29)
+  };
+});
+let inkOrigin = null;
+let inkActive = false;
+function paintInkWave(focus, age, clashScreen) {
+  const expanding = !reducedMotion && age < 830;
+  if (!focus) {
+    if (inkActive) inkWave.classList.remove('active');
+    inkOrigin = null;
+    inkActive = false;
+    return;
+  }
+  if (!inkActive) {
+    inkOrigin = clashScreen ?? {x:.49,y:.44};
+    inkWave.classList.add('active');
+  }
+  if (!expanding) {
+    if (inkWave.style.clipPath !== 'none') inkWave.style.clipPath = 'none';
+  } else {
+    const {x,y} = inkOrigin;
+    const aspect = (inkWave.clientWidth || 960)/(inkWave.clientHeight || 460);
+    const corner = Math.hypot(Math.max(x,1-x)*aspect,Math.max(y,1-y));
+    const progress = age/830;
+    const radius = corner * (.025+1.57*progress**.83);
+    const points = inkDirections.map(({angle,x:dx,y:dy,edge})=>{
+      const drift = .052*Math.sin(9*angle-progress*7) * (1-progress);
+      const distance = radius*(edge+drift);
+      return ((x+distance*dx/aspect)*100).toFixed(2)+'% '+((y+distance*dy)*100).toFixed(2)+'%';
+    });
+    inkWave.style.clipPath = 'polygon('+points.join(',')+')';
+  }
+  inkActive = true;
+}
+function frame(now) {
+  if (pauseAt === null) {
+    tick(now);
+    finishOutcome(now);
+  }
+  const animationTime = pauseAt ?? now;
+  const focus = borrowedAt !== null;
+  const recoilAge = parriedAt === null ? Infinity : Math.max(0,animationTime-parriedAt);
+  // Let the impact snap the blade aside, then let the recoil settle in slow motion.
+  const recoil = recoilAge<120 ? Math.sin(recoilAge/120*Math.PI/2) : Math.max(0,1-(recoilAge-120)/(focusWindow-120))**.65;
+  const step = lastFrame === null ? 0 : Math.min(now-lastFrame,75);
+  lastFrame = now;
+  if (pauseAt === null) sceneTime += step*(focus ? .22 : 1);
+  const elapsed = outcome ? Math.max(0,animationTime-outcome.started) : 0;
+  const progress = outcome ? Math.min(1,elapsed/outcome.duration) : 0;
+  const flight = outcome ? Math.min(1,elapsed/outcome.flight) : 0;
+  const aftermath = outcome ? Math.max(0,Math.min(1,(elapsed-outcome.flight)/(outcome.duration-outcome.flight))) : 0;
+  const phase = now - launched;
+  const drift = route==='drift';
+  const active = !drift && mode==='play' && borrowedAt===null;
+  const hot = active && phase>=windup && phase<windowEnd;
+  $('cue').hidden = mode!=='play' || drift;
+  $('cue').classList.toggle('hot',hot);
+  $('cue').classList.toggle('focus',focus);
+  $('meter').hidden = !focus;
+  $('meter').classList.toggle('focus',focus);
+  $('cue').textContent = hot?'現在格擋！':borrowedAt!==null?(route==='river'&&!aligned(now)?'船身正在轉正':'選擇出刀目標'):phase<windup?'敵人正在出刀':'下一擊即將到來';
+  $('hearts').textContent='◆'.repeat(health)+'◇'.repeat(3-health);
+  const remaining=focus?Math.max(0,1-(animationTime-borrowedAt)/focusWindow):0;
+  $('charge').textContent=drift?'浮木 '+clearedLogs+' / '+logLanes.length:focus?'子彈時間 · '+(Math.ceil(remaining*30)/10).toFixed(1)+' 秒':'尚未借刀';
+  $('fill').style.transform='scaleX('+remaining+')';
+  $('parry').disabled = !active;
+  $('left').disabled = $('right').disabled = mode!=='play'||(!drift&&borrowedAt===null);
+  const driftState = drift ? {
+    lane:boatLaneAt(animationTime), logs:visibleLogs(animationTime), damage:3-health,
+    hitAge:Math.max(0,(animationTime-lastBoatHit)/1000)
+  } : null;
+  let clashScreen;
+  if (battlefield) {
+    const effect = animationTime < flash.until ? flash.type : '';
+    const duration = effect === 'clash' ? 420 : effect === 'hit' ? 315 : effect === 'impact' ? 320 : 500;
+    try {
+      stage3d.hidden = false;
+      stage3d.parentElement?.classList.toggle('hit',effect==='hit');
+      stage3d.parentElement?.style.setProperty('--fade',route==='bridge' && outcome ? Math.max(0,(progress-.84)/.16)*.94 : 0);
+      clashScreen = battlefield.render({
+        route, now:sceneTime, phase, hot, mode, recoil, reducedMotion, drift:driftState, active:active && phase < windowEnd,
+        borrowed:focus, clashOrigin:focus && !inkActive, aligned:aligned(animationTime), target:outcome?.target, progress, flight, aftermath,
+        effect, intensity:effect ? (flash.until-animationTime)/duration : 0
+      });
+    } catch (error) {
+      console.warn('3D rendering stopped; using the original canvas.', error);
+      stage3d.hidden = true;
+      battlefield = null;
+      stage3d.parentElement?.classList.remove('hit');
+      stage3d.parentElement?.style.removeProperty('--fade');
+    }
+  }
+  if (!battlefield) {
+    if (drift) paintDrift(driftState,sceneTime);
+    else paint(sceneTime,phase,hot,animationTime,recoil);
+    if (outcome && flight<1){
+      const targetX = route==='bridge' && outcome.target==='left' ? 560 : 755;
+      const targetY = route==='bridge' && outcome.target==='left' ? 214 : 285;
+      const x = 405+(targetX-405)*flight, y = 216+(targetY-216)*flight;
+      ctx.save();
+      ctx.shadowColor='#94ddff';
+      ctx.shadowBlur=15;
+      ctx.lineWidth=5;
+      ctx.strokeStyle='#d7f7ff';
+      ctx.beginPath();
+      ctx.moveTo(x-36,y+31);
+      ctx.quadraticCurveTo(x+38,y-7,x-15,y-42);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+  paintInkWave(focus,recoilAge,clashScreen);
+  requestAnimationFrame(frame);
+}
+load('bridge');
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
